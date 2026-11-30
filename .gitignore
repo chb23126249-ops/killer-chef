@@ -1,0 +1,6 @@
+# 게임 파일만 올림 (기획·개인 설정은 PC에만)
+.claude/
+CLAUDE.md
+기획메모.md
+skills-lock.json
+graphify-out/

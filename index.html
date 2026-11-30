@@ -1,0 +1,426 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>죽여주는 요리사 (프로토타입)</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/galmuri@2.40.3/dist/galmuri.css">
+<style>
+  html,body{margin:0;height:100%;background:#2b2621;color:#2b2621;font-family:'Galmuri11',sans-serif;overflow:hidden;
+    touch-action:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+  #game{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%)}
+  canvas{width:100%;height:100%;display:block;image-rendering:pixelated}
+  .pbtn{position:absolute;transform:translate(-50%,-50%);border:0;padding:0;background:transparent center/100% no-repeat;
+    image-rendering:pixelated;aspect-ratio:1}
+  .hidden{display:none}
+  #start{position:absolute;left:50%;top:82%;transform:translate(-50%,-50%);font:inherit;font-size:1.4em;font-weight:bold;
+    padding:.5em 1.6em;color:#2b2621;background:#f3ecdc;border:0;
+    box-shadow:0 0 0 .2em #2b2621,0 .35em 0 .2em #2b2621,inset 0 -.25em 0 #c9bea6}
+  #start:active{transform:translate(-50%,-42%);box-shadow:0 0 0 .2em #2b2621,inset 0 -.25em 0 #c9bea6}
+  #rotate{display:none;position:fixed;inset:0;background:#2b2621;color:#f3ecdc;align-items:center;justify-content:center;font-size:22px;z-index:9}
+  @media (orientation:portrait){#rotate{display:flex}}
+</style>
+</head>
+<body>
+<div id="game">
+  <canvas id="c" width="960" height="540"></canvas>
+  <button id="start">시작</button>
+</div>
+<div id="rotate">폰을 가로로 돌려주세요</div>
+<script src="prd.js"></script>
+<script src="sprites.js"></script>
+<script src="bg.js"></script>
+<script>
+// ---- 튜닝 값 ----
+const DODGE_MS = 370, DODGE_CD = 180, JUST_MS = 150; // v5: 330 / 140
+const ATTACK_LOCK = 220, ATTACK_CD = 160;
+const RAGE_MS = 5000, RAGE_ATK = 2, GAUGE_MAX = 3;
+const JUST_ATTACK_MS = 700;   // 몬스터 등장 직후 이 안에 때리면 저스트 공격(2배)
+
+// ---- 화면 배치 (960×540 기준) ----
+const W = 960, H = 540, P = 4;            // P = 도트 1칸 크기
+const FONT = 'Galmuri11';
+const HERO = { x: 320, y: 444 };          // 서 있을 때 발 위치
+const ZONE_POS = { stand: [0, 0], up: [0, -90], down: [0, 56], back: [-80, 0] };
+const MON = { x: 690, y: 444 };
+const BTN = { // 원작처럼: 왼쪽 아래 ← 를 중심으로 ↑ ↓ 가 오른쪽 위아래, 오른쪽 아래 공격
+  left:  { x: 78,  y: 404, s: 80, icon: 'left',  n: 16 },
+  up:    { x: 160, y: 340, s: 80, icon: 'up',    n: 16 },
+  down:  { x: 160, y: 468, s: 80, icon: 'down',  n: 16 },
+  right: { x: 878, y: 404, s: 104, icon: 'knife', n: 20 },
+};
+const DIR_ZONE = { left: 'back', up: 'up', down: 'down' };
+
+// ---- 공격 패턴 (번호는 기획메모 표). hits = 맞는 위치 (예고 때 그 자리에 느낌표). zones = 착지 때 충격 표시 ----
+const WIND = 1000, FLIGHT = 700, BEAT = 600; // 예고 / 투사체 비행 / 연속 공격 박자
+const PATTERNS = {
+  C:  { name: '정면 돌진',       hits: ['stand', 'back'],         wind: [40, 0],  to: [-140, 0] },
+  UC: { name: '위에서 돌진',     hits: ['stand', 'up', 'back'],   wind: [0, -90], to: [-160, -40] },
+  DC: { name: '아래에서 돌진',   hits: ['stand', 'down', 'back'], wind: [0, 80],  to: [-160, 40] },
+  UX: { name: '위에서 대각선',   hits: ['stand', 'down', 'back'], wind: [0, -90], to: [-150, 60] },
+  DX: { name: '아래에서 대각선', hits: ['stand', 'up', 'back'],   wind: [0, 80],  to: [-150, -90] },
+  SW: { name: '휩쓸기',          hits: ['stand', 'up', 'down'],   wind: [40, 0],  to: [40, 0],     shake: true, tall: true }, // 뒤 칸까지는 안 감
+  JUMP: { name: '점프 내려찍기', hits: ['up', 'down', 'back'],    wind: [-40, -230], to: [-190, 0], zones: true },
+};
+const THROWS = { T1: [1, 1], T2: [2, 3] };                 // 8-1, 8-2: 노리는 자리 수 [최소, 최대]
+const ZONES = ['stand', 'up', 'down', 'back'];
+const COMBO_FROM = ['C', 'UC', 'DC', 'UX', 'DX', 'SW'];    // 7번 연속 공격은 1~6번만 섞음
+function makePattern(key) { // 매번 새 객체 (투척은 노리는 자리가 매번 다름)
+  if (PATTERNS[key]) return { ...PATTERNS[key] };
+  const [min, max] = THROWS[key], n = min + Math.floor(Math.random() * (max - min + 1));
+  const hits = [...ZONES].sort(() => Math.random() - .5).slice(0, n);
+  return { name: '투척', hits, wind: [24, -16], to: [0, 0], zones: true, thrown: true };
+}
+
+// ---- 몬스터: 잡으면 식재료가 나옴. 한 구역 10마리 (1~4 일반, 5 중간보스, 6~9 성난 일반, 10 보스) ----
+const KINDS = {
+  bear:    { name: '와일드베어', drop: '와일드베어 고기',  hp: 14, shot: '#7a5238' },
+  boar:    { name: '뿔멧돼지',   drop: '멧돼지 삼겹',      hp: 16, shot: '#635c62' },
+  chicken: { name: '불꽃닭',     drop: '불꽃 닭다리',      hp: 12, shot: '#e07040' }, // 불덩이
+  crab:    { name: '바위집게',   drop: '바위게 집게살',    hp: 20, shot: '#8a8478' }, // 돌
+  truffle: { name: '송로골렘',   drop: '황금 송로버섯',    hp: 45, shot: '#4e3a30', scale: 1.3, boss: true },
+  bull:    { name: '용암황소',   drop: '용암 꽃등심',      hp: 80, shot: '#e07040', scale: 1.35, boss: true },
+};
+// 스테이지별 패턴. first = 처음에 반드시 한 번 나오는 새 패턴. COMBO = 7번, T3 = 8-3
+const AREA = [
+  { kind: 'bear',    pats: ['C'] },
+  { kind: 'boar',    pats: ['UC', 'DC'] },
+  { kind: 'chicken', pats: ['C', 'UC', 'UX'], first: 'UX' },
+  { kind: 'crab',    pats: ['C', 'DC', 'DX'], first: 'DX' },
+  { kind: 'truffle', pats: ['C', 'UC', 'DC', 'SW'], first: 'SW' },
+  { kind: 'bear',    pats: ['C', 'UX', 'JUMP'], first: 'JUMP' },
+  { kind: 'boar',    pats: ['UC', 'DC', 'SW', 'JUMP'] },
+  { kind: 'chicken', pats: ['UX', 'DX', 'T1'], first: 'T1' },
+  { kind: 'crab',    pats: ['SW', 'JUMP', 'T2'], first: 'T2' },
+  { kind: 'bull',    pats: [...COMBO_FROM, 'JUMP', 'COMBO'], first: 'COMBO' },
+];
+function stagePats() { // 2구역부터: 전부 + 연속 투척(8-3). 7번은 보스만
+  if (S.area === 1) return AREA[S.idx].pats;
+  return [...COMBO_FROM, 'JUMP', 'T1', 'T2', 'T3', ...(S.idx === 9 ? ['COMBO'] : [])];
+}
+const AREA_DISH = '숲속 사냥꾼 정식';
+
+const sfx = {};
+for (const n of ['telegraph','dodge','hurt','chop','crit','gauge','kill','coin','gameover','just'])
+  sfx[n] = new Audio(`sounds/${n}.ogg`);
+function play(n) { const a = sfx[n].cloneNode(); a.volume = 0.6; a.play().catch(() => {}); }
+
+const cv = document.getElementById('c'), g = cv.getContext('2d'), game = document.getElementById('game');
+const rollCrit = makePRD(0.08474);     // 평소 평균 25%
+const rollRageCrit = makePRD(0.30210); // 광폭 평균 50%
+const BG = makeBackground();
+
+// ---- 도트 버튼 ----
+const btn = {};
+for (const [k, b] of Object.entries(BTN)) {
+  const el = document.createElement('button'), up = buttonSprite(ICONS[b.icon], b.n, false), down = buttonSprite(ICONS[b.icon], b.n, true);
+  el.className = 'pbtn hidden'; el.setAttribute('aria-label', { left: '뒤로 회피', up: '위로 회피', down: '아래로 회피', right: '공격' }[k]);
+  Object.assign(el.style, { left: b.x / W * 100 + '%', top: b.y / H * 100 + '%', width: b.s / W * 100 + '%', backgroundImage: `url(${up})` });
+  el.addEventListener('pointerdown', ev => { ev.preventDefault(); el.style.backgroundImage = `url(${down})`; press(k, performance.now()); });
+  for (const t of ['pointerup', 'pointercancel', 'pointerleave']) el.addEventListener(t, () => el.style.backgroundImage = `url(${up})`);
+  game.appendChild(el); btn[k] = el;
+}
+const startBtn = document.getElementById('start');
+startBtn.addEventListener('click', () => {
+  startBtn.classList.add('hidden'); Object.values(btn).forEach(b => b.classList.remove('hidden')); reset();
+});
+function fit() { // 16:9 유지하며 화면에 맞춤
+  const s = Math.min(innerWidth / W, innerHeight / H);
+  Object.assign(game.style, { width: W * s + 'px', height: H * s + 'px', fontSize: 22 * s + 'px' });
+}
+addEventListener('resize', fit); fit();
+
+// ---- 게임 상태 ----
+let S = null; // null = 시작 화면
+function reset() {
+  S = { hp: 10, maxHp: 10, atk: 1, gold: 0, gauge: 0, area: 1, idx: 0, bag: [], rageUntil: 0,
+        dodgeAt: -1e9, dodgeDir: null, atkAt: -1e9, hurtAt: -1e9, msgs: [], over: false, shake: 0, banner: null };
+  spawn(performance.now());
+}
+function spawn(now) {
+  const key = AREA[S.idx].kind, k = KINDS[key], angry = S.idx >= 5 && S.idx <= 8;
+  const mult = Math.pow(1.8, S.area - 1) * (angry ? 1.5 : 1);
+  const hp = Math.round(k.hp * mult);
+  S.en = { key, k, angry, hp, maxHp: hp, lv: (S.area - 1) * 10 + S.idx + 1, born: now,
+           state: 'idle', t: now + 1000, queue: [], shots: [], dmg: k.boss ? 2 : 1,
+           first: S.area === 1 ? AREA[S.idx].first : null };
+}
+function msg(text, color) { S.msgs.push({ text, color, t: performance.now() }); }
+const raging = now => now < S.rageUntil;
+const zoneOf = now => now - S.dodgeAt < DODGE_MS ? DIR_ZONE[S.dodgeDir] : 'stand';
+
+function press(k, now) {
+  if (!S) return;
+  if (S.over) { if (now - S.overAt > 800) reset(); return; }
+  if (k === 'right') {
+    if (now - S.atkAt < ATTACK_CD || S.en.state === 'dead' || S.banner) return;
+    S.atkAt = now; hit(now); return;
+  }
+  if (now - S.dodgeAt < DODGE_MS + DODGE_CD || now - S.atkAt < ATTACK_LOCK) return;
+  S.dodgeAt = now; S.dodgeDir = k; play('dodge');
+}
+function hit(now) {
+  const e = S.en, rage = raging(now), crit = rage ? rollRageCrit() : rollCrit();
+  const justAtk = now - e.born < JUST_ATTACK_MS + 1000; // 등장(1초 대기) 직후
+  const dmg = S.atk * (rage ? RAGE_ATK : 1) * (crit ? 2 : 1) * (justAtk ? 2 : 1);
+  e.hp -= dmg; S.shake = crit ? 8 : 3;
+  play(crit ? 'crit' : 'chop');
+  if (justAtk) msg('저스트 공격!', '#a8803a'); else if (crit) msg(`치명타 ${dmg}`, '#c8703f');
+  if (e.hp <= 0) kill(now);
+}
+function kill(now) {
+  const e = S.en; e.hp = 0; e.state = 'dead'; e.t = now + 1300;
+  const gold = Math.round((e.k.boss ? 25 : 5) * e.lv / 2) + 5; S.gold += gold; S.bag.push(e.k.drop);
+  S.hp = Math.min(S.maxHp, S.hp + 2); // 다음 스테이지로 넘어갈 때 2 회복
+  play('kill'); setTimeout(() => play('coin'), 250);
+  msg(`+${gold}G · ${e.k.drop}`, '#5a7a3a');
+}
+const pickOne = a => a[Math.floor(Math.random() * a.length)];
+function startAttack(now) {
+  const e = S.en, key = e.first || pickOne(stagePats());
+  e.first = null;
+  if (key === 'COMBO' || key === 'T3') { // 먼저 차례로 보여주고, 같은 박자로 공격
+    const n = 2 + Math.floor(Math.random() * 2);
+    e.seq = Array.from({ length: n }, () => makePattern(key === 'T3' ? 'T1' : pickOne(COMBO_FROM)));
+    e.state = 'preview'; e.start = now; e.shown = -1;
+    return;
+  }
+  e.seq = null;
+  const pat = makePattern(key);
+  strikeAt(pat, now, now + WIND + (pat.thrown ? FLIGHT : 0));
+  play('telegraph');
+}
+function strikeAt(pat, start, t) { // t = 맞는 순간
+  const e = S.en;
+  e.pat = pat; e.state = 'windup'; e.start = start; e.t = t;
+  if (pat.thrown) e.shots.push({ pat, at: t });
+}
+function preview(now) {
+  const e = S.en, i = Math.floor((now - e.start) / BEAT);
+  if (i < e.seq.length) {
+    if (i !== e.shown) { e.shown = i; e.pat = e.seq[i]; play('telegraph'); }
+    return;
+  }
+  // 예고 끝 → 박자에 맞춰 공격 시각을 한 번에 정함 (프레임이 밀려도 박자가 안 흐트러짐)
+  const end = e.start + e.seq.length * BEAT, lead = e.seq[0].thrown ? FLIGHT : BEAT;
+  const times = e.seq.map((_, j) => end + lead + j * BEAT);
+  e.shots = e.seq.flatMap((pat, j) => pat.thrown ? [{ pat, at: times[j] }] : []);
+  e.queue = e.seq.slice(1).map((pat, j) => ({ pat, at: times[j + 1] }));
+  e.pat = e.seq[0]; e.state = 'windup'; e.start = end; e.t = times[0];
+}
+
+function update(now) {
+  if (!S || S.over) return;
+  const e = S.en;
+  if (S.rageUntil && !raging(now)) { S.rageUntil = 0; S.gauge = 0; }
+  if (S.banner && now > S.banner.until) { S.banner = null; spawn(now); return; }
+  if (e.state === 'idle' && now >= e.t && !S.banner) startAttack(now);
+  else if (e.state === 'preview') preview(now);
+  else if (e.state === 'windup' && now >= e.t) {
+    const zone = zoneOf(now);
+    if (!e.pat.hits.includes(zone)) {
+      const just = e.t - S.dodgeAt <= JUST_MS;
+      msg(just ? '저스트!' : '회피', just ? '#a8803a' : '#3e6e8e');
+      if (just) play('just');
+      if (!raging(now)) {
+        S.gauge = Math.min(GAUGE_MAX, S.gauge + (just ? 2 : 1));
+        if (S.gauge >= GAUGE_MAX) { S.rageUntil = now + RAGE_MS; play('gauge'); msg('광폭 모드!', '#a8483a'); }
+      }
+    } else {
+      S.hp -= e.dmg; S.shake = 10; S.hurtAt = now; play('hurt'); msg('아야!', '#a8483a');
+      if (S.hp <= 0) { S.over = true; S.overAt = now; play('gameover'); }
+    }
+    e.strikeAt = now; e.strikePat = e.pat;
+    const next = e.queue.shift();
+    if (next) { e.pat = next.pat; e.start = e.t; e.t = next.at; }
+    else { e.state = 'idle'; e.t = now + 500 + Math.random() * 700; e.seq = null; }
+  } else if (e.state === 'dead' && now >= e.t) {
+    S.idx++;
+    if (S.idx >= AREA.length) {
+      S.banner = { text: `요리 완성! ${AREA_DISH}`, sub: `손질한 재료 ${S.bag.length}개`, until: now + 2500 };
+      S.idx = 0; S.area++; S.hp = S.maxHp; S.en.state = 'gone';
+    } else spawn(now);
+  }
+  S.msgs = S.msgs.filter(m => now - m.t < 900);
+  S.shake *= 0.85;
+}
+
+// ---- 그리기 ----
+const C = { ink: '#2b2621', cream: '#f3ecdc', mist: '#e4dac4', dark: '#7d7262', red: '#a8483a',
+            hp: '#c8553d', gold: '#c9a44a', warn: '#b5402f' };
+function spr(img, x, y, scale = 1, sx = 1, sy = 1) { // x = 가운데, y = 발
+  const w = img.width * P * scale * sx, h = img.height * P * scale * sy;
+  g.drawImage(img, Math.round(x - w / 2), Math.round(y - h), Math.round(w), Math.round(h));
+}
+function bar(x, y, w, h, r, c) { // 도트 테두리 막대
+  g.fillStyle = C.ink; g.fillRect(x - 4, y, w + 8, h); g.fillRect(x, y - 4, w, h + 8);
+  g.fillStyle = C.mist; g.fillRect(x, y, w, h);
+  g.fillStyle = c; g.fillRect(x, y, Math.round(w * Math.max(0, r) / 4) * 4, h);
+}
+function text(t, x, y, size, color = C.ink, align = 'center', outline = C.cream) {
+  g.font = `${size}px ${FONT}`; g.textAlign = align;
+  if (outline) for (const [dx, dy] of [[-3, 0], [3, 0], [0, -3], [0, 3]]) { g.fillStyle = outline; g.fillText(t, x + dx, y + dy); }
+  g.fillStyle = color; g.fillText(t, x, y);
+}
+function warnMarks(e, now) { // 맞는 자리에 느낌표. 피할 곳은 알려주지 않음
+  if (e.state === 'preview') {
+    text(`${e.shown + 1} / ${e.seq.length}`, HERO.x, HERO.y - 168, 22, C.ink);
+    if ((now - e.start) % BEAT > BEAT - 130) return; // 잠깐 꺼야 같은 자리가 연달아 나와도 구분됨
+  }
+  const blink = Math.floor(now / 100) % 2;
+  const red = blink ? C.warn : C.red;
+  for (const z of e.pat.hits) {
+    const [zx, zy] = ZONE_POS[z];
+    let x = HERO.x + zx, y = HERO.y + zy - 32;
+    if (z === 'stand') { // 제자리는 요리사를 가리지 않게 테두리 + 오른쪽에 작은 느낌표
+      g.fillStyle = red;
+      for (const [cx, cy, sx, sy] of [[-36, -40, 1, 1], [36, -40, -1, 1], [-36, 34, 1, -1], [36, 34, -1, -1]]) {
+        g.fillRect(x + cx - (sx < 0 ? 24 : 0), y + cy - (sy < 0 ? 8 : 0), 24, 8);
+        g.fillRect(x + cx - (sx < 0 ? 8 : 0), y + cy - (sy < 0 ? 24 : 0), 8, 24);
+      }
+      x += 36; y -= 36;
+      g.fillStyle = C.ink; g.fillRect(x - 12, y - 16, 24, 32);
+      g.fillStyle = red; g.fillRect(x - 8, y - 12, 16, 24);
+      g.fillStyle = C.cream; g.fillRect(x - 4, y - 8, 8, 8); g.fillRect(x - 4, y + 4, 8, 4);
+      continue;
+    }
+    g.fillStyle = C.ink; g.fillRect(x - 24, y - 20, 48, 40); g.fillRect(x - 20, y - 24, 40, 48);
+    g.fillStyle = red; g.fillRect(x - 20, y - 20, 40, 40);
+    g.fillStyle = C.cream; g.fillRect(x - 4, y - 14, 8, 18); g.fillRect(x - 4, y + 8, 8, 8);
+  }
+}
+function drawShots(e, now) { // 날아가는 투사체: 마지막 FLIGHT 동안 몬스터 → 노린 자리
+  for (const s of e.shots) {
+    const p = 1 - (s.at - now) / FLIGHT;
+    if (p < 0 || p > 1.15) continue;
+    for (const z of s.pat.hits) {
+      const [zx, zy] = ZONE_POS[z], tx = HERO.x + zx, ty = HERO.y + zy - 32;
+      const x = MON.x - 40 + (tx - MON.x + 40) * Math.min(1, p), y = MON.y - 56 + (ty - MON.y + 56) * Math.min(1, p) - Math.sin(Math.PI * Math.min(1, p)) * 28;
+      const qx = Math.round(x / 4) * 4, qy = Math.round(y / 4) * 4, big = p > 1 ? 8 : 0; // 닿으면 터짐
+      g.fillStyle = C.ink; g.fillRect(qx - 12 - big, qy - 8 - big, 24 + big * 2, 16 + big * 2); g.fillRect(qx - 8 - big, qy - 12 - big, 16 + big * 2, 24 + big * 2);
+      g.fillStyle = e.k.shot; g.fillRect(qx - 8 - big, qy - 8 - big, 16 + big * 2, 16 + big * 2);
+      g.fillStyle = C.cream; g.fillRect(qx - 4, qy - 4, 4, 4);
+    }
+  }
+}
+
+function drawTitle(now) {
+  g.drawImage(BG, 0, 0);
+  g.fillStyle = 'rgba(239,230,210,.5)'; g.fillRect(0, 0, W, H);
+  text('죽여주는 요리사', W / 2, 190, 88, C.ink, 'center', C.cream);
+  text('잡고, 손질하고, 요리하라', W / 2, 250, 33, C.dark);
+  spr(Math.floor(now / 160) % 2 ? SPR.chefB : SPR.chefA, 360, 360, 1.4);
+  spr(SPR.bear, 600, 360);
+}
+
+function draw(now) {
+  g.imageSmoothingEnabled = false;
+  if (!S) { g.setTransform(1, 0, 0, 1, 0, 0); drawTitle(now); return; }
+  const rage = raging(now), e = S.en;
+  g.setTransform(1, 0, 0, 1, Math.round((Math.random() - .5) * S.shake), Math.round((Math.random() - .5) * S.shake));
+  g.drawImage(BG, 0, 0);
+  if (rage) { g.fillStyle = 'rgba(168,72,58,.12)'; g.fillRect(0, 0, W, H); }
+
+  // HUD 왼쪽 위: 얼굴 + 체력
+  g.fillStyle = C.ink; g.fillRect(16, 72, 320, 64); g.fillRect(20, 68, 312, 72);
+  g.fillStyle = C.cream; g.fillRect(24, 76, 56, 56);
+  g.drawImage(SPR.chefA, 0, 0, 13, 10, 26, 82, 13 * 4, 10 * 4);
+  text(`${S.hp} / ${S.maxHp}`, 96, 98, 22, C.cream, 'left', null);
+  bar(100, 112, 216, 12, S.hp / S.maxHp, C.hp);
+  // 오른쪽 위: 금화, 구역
+  text(`금화 ${S.gold}`, W - 28, 96, 22, C.ink, 'right');
+  text(`구역 ${S.area}-${S.idx + 1}`, W - 28, 126, 22, C.dark, 'right');
+  // 가운데 위: 몬스터 이름 + 체력
+  if (e.state !== 'gone') {
+    text(`Lv.${e.lv} ${e.angry ? '성난 ' : ''}${e.k.name}`, W / 2, 96, 22, e.k.boss ? C.red : C.ink);
+    bar(W / 2 - 140, 110, 280, 12, e.hp / e.maxHp, C.dark);
+  }
+
+  // 그림자
+  g.fillStyle = 'rgba(43,38,33,.18)';
+  g.fillRect(HERO.x - 32, HERO.y, 64, 8); g.fillRect(HERO.x - 24, HERO.y - 4, 48, 16);
+  const ms = (e.k.scale || 1) * 52;
+  g.fillRect(MON.x - ms, MON.y, ms * 2, 8); g.fillRect(MON.x - ms + 8, MON.y - 4, ms * 2 - 16, 16);
+
+  // 요리사
+  const zone = zoneOf(now), swinging = now - S.atkAt < 110;
+  const [zx, zy] = ZONE_POS[zone];
+  const px = HERO.x + zx + (swinging ? 24 : 0), py = HERO.y + zy;
+  const hurt = now - S.hurtAt < 150;
+  const chef = hurt ? SPR.chefHurt : (Math.floor(now / 160) % 2 ? SPR.chefB : SPR.chefA);
+  if (rage) { g.globalAlpha = 0.35; spr(SPR.chefB, px - 8, py); g.globalAlpha = 1; }
+  spr(chef, px, py);
+  if (swinging) { // 도트 칼질 궤적
+    g.fillStyle = rage ? C.red : C.ink;
+    for (let a = -1.1; a <= 0.9; a += 0.18) g.fillRect(Math.round((px + 28 + Math.cos(a) * 36) / 4) * 4, Math.round((py - 28 + Math.sin(a) * 36) / 4) * 4, 8, 8);
+  }
+  // 머리 위 게이지
+  const gy = py - 74;
+  if (rage) bar(px - 36, gy, 72, 8, (S.rageUntil - now) / RAGE_MS, C.red);
+  else for (let i = 0; i < GAUGE_MAX; i++) bar(px - 36 + i * 26, gy, 20, 8, i < S.gauge ? 1 : 0, C.gold);
+
+  // 몬스터
+  if (e.state !== 'gone') {
+    // 연속 공격은 예고(preview) 때만 표시하고, 공격 중에는 숨김
+    if ((e.state === 'preview' && e.shown >= 0) || (e.state === 'windup' && !e.seq)) warnMarks(e, now);
+    let mx = MON.x, my = MON.y, sx = 1, sy = 1;
+    if (e.state === 'windup') {
+      const p = Math.max(0, Math.min(1, (now - e.start) / (e.t - e.start) * 1.6)); // 앞부분에 자세 잡고 버팀
+      mx += e.pat.wind[0] * p; my += e.pat.wind[1] * p;
+      if (e.pat.shake) my += Math.sin(now / 40) * 40 * p;
+    }
+    const q = (now - (e.strikeAt || -1e9)) / 360;
+    if (q >= 0 && q < 1 && e.state !== 'dead' && !e.strikePat.thrown) { // 투척은 몬스터가 달려들지 않음
+      const out = q < 0.35 ? q / 0.35 : 1 - (q - 0.35) / 0.65, pt = e.strikePat;
+      const toX = HERO.x + pt.to[0], toY = HERO.y + pt.to[1];
+      const fromX = q < 0.35 ? MON.x + pt.wind[0] : MON.x, fromY = q < 0.35 ? MON.y + pt.wind[1] : MON.y;
+      mx = fromX + (toX - fromX) * out; my = fromY + (toY - fromY) * out;
+      if (pt.tall) sy = 1 + 0.8 * out;
+    }
+    if (e.state !== 'dead' || now % 200 < 100) {
+      const img = now - S.atkAt < 80 ? SPR[e.key + 'Flash'] : SPR[e.key];
+      if (e.angry) g.filter = 'saturate(1.5) brightness(0.8)';
+      if (e.state === 'dead') g.globalAlpha = Math.max(0, (e.t - now) / 1300);
+      spr(img, Math.round(mx / 4) * 4, Math.round(my / 4) * 4, e.k.scale || 1, sx, sy);
+      g.filter = 'none'; g.globalAlpha = 1;
+    }
+    if (e.state !== 'dead') drawShots(e, now);
+    if (q >= 0 && q < 0.5 && e.strikePat.zones && !e.strikePat.thrown) for (const z of e.strikePat.hits) { // 점프 착지 충격
+      const [ix, iy] = ZONE_POS[z], r = 12 + Math.round(q * 8) * 8;
+      g.fillStyle = C.red;
+      for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) g.fillRect(HERO.x + ix + dx * r - 6, HERO.y + iy - 32 + dy * r - 6, 12, 12);
+    }
+    if (e.state === 'dead') {
+      const rise = Math.min(1, (1300 - (e.t - now)) / 300);
+      g.font = '40px sans-serif'; g.textAlign = 'center'; g.fillText('🍖', MON.x, MON.y - 40 - rise * 50);
+    }
+  }
+
+  // 메시지
+  S.msgs.forEach((m, i) => {
+    const a = (now - m.t) / 900;
+    g.globalAlpha = 1 - a; text(m.text, W / 2, 320 - a * 40 - i * 36, 33, m.color); g.globalAlpha = 1;
+  });
+  if (S.banner) {
+    g.fillStyle = 'rgba(43,38,33,.8)'; g.fillRect(0, 190, W, 130);
+    text(S.banner.text, W / 2, 252, 44, C.gold, 'center', null); text(S.banner.sub, W / 2, 296, 22, C.cream, 'center', null);
+  }
+  if (S.over) {
+    g.fillStyle = 'rgba(43,38,33,.7)'; g.fillRect(-20, -20, W + 40, H + 40);
+    text('요리 실패...', W / 2, 200, 66, C.cream, 'center', null);
+    text(`구역 ${S.area}-${S.idx + 1} · 손질한 재료 ${S.bag.length}개 · 금화 ${S.gold}`, W / 2, 256, 22, C.cream, 'center', null);
+    text('아무 버튼이나 눌러 다시', W / 2, 296, 22, C.mist, 'center', null);
+  }
+  btn.right.style.filter = rage && !S.over && Math.floor(now / 150) % 2 ? 'sepia(1) saturate(3) hue-rotate(-30deg)' : '';
+}
+
+const KEYS = { ArrowLeft: 'left', ArrowUp: 'up', ArrowDown: 'down', ArrowRight: 'right' };
+addEventListener('keydown', ev => {
+  if (!S && (ev.code === 'Enter' || ev.code === 'Space')) { startBtn.click(); return; }
+  if (KEYS[ev.code] && !ev.repeat) { ev.preventDefault(); press(KEYS[ev.code], performance.now()); }
+});
+
+(function loop(now) { update(now); draw(now); requestAnimationFrame(loop); })(performance.now());
+</script>
+</body>
+</html>
