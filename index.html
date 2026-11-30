@@ -141,7 +141,7 @@ function spawn(now) {
   const key = AREA[S.idx].kind, k = KINDS[key], angry = S.idx >= 5 && S.idx <= 8;
   const mult = Math.pow(1.8, S.area - 1) * (angry ? 1.5 : 1);
   const hp = Math.round(k.hp * mult);
-  if (S.rageUntil) { S.rageUntil = 0; S.gauge = 0; } // 광폭은 다음 스테이지로 못 넘김. 스택부터 다시
+  S.rageUntil = 0; S.gauge = 0; // 광폭·게이지는 다음 스테이지로 못 넘김
   S.en = { key, k, angry, hp, maxHp: hp, lv: (S.area - 1) * 10 + S.idx + 1, born: now,
            state: 'idle', t: now + 1000, queue: [], shots: [], dmg: k.boss ? 2 : 1,
            first: S.area === 1 ? AREA[S.idx].first : null };

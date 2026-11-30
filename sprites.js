@@ -178,25 +178,19 @@ const SPR = {
   chefB: makeSprite([...CHEF, ...CHEF_B, ...CHEF_LEGS]),
   chefHurt: makeSprite([...CHEF, ...CHEF_A, ...CHEF_LEGS], {}, '#f3ecdc'),
 };
-// 잡으면 나오는 뼈다귀 고기
+// 잡으면 나오는 만화 고기 (네모난 통구이 + 석쇠 자국, 양쪽으로 뼈)
 SPR.meat = makeSprite([
-  '....KKKKK.......',
-  '..KKbbbAAKK.....',
-  '.KbbWbAAAAAK....',
-  '.KbWbAAAAAAAK...',
-  'KbbbAAAAAAAAK...',
-  'KbAAAAAAAAAaK...',
-  'KAAAAAAAAAaaK...',
-  '.KAAAAAAAaaaK...',
-  '.KaAAAAaaaaKK...',
-  '..KKaaaaaKKWK...',
-  '....KKKKK.KWWK..',
-  '...........KWWKK',
-  '............KWWK',
-  '...........KWWwK',
-  '...........KwKK.',
-  '............K...',
-], { A: '#b0603a', a: '#7e3e28', b: '#d8905c' });
+  '.....KKKKKKKK.....',
+  '....KbbbbbbbbK....',
+  '.KKKbWWbbbbbbAKKK.',
+  'KWWKbWAggAAggAKWWK',
+  'KWWWbAggAAggAAWWWK',
+  '.KWWbggAAggAAAWWK.',
+  'KWWWbgAAggAAAAWWWK',
+  'KwwKKAAAAAAAaaKwwK',
+  '.KK.KaaaaaaaaaKKK.',
+  '.....KKKKKKKKK....',
+], { A: '#b8582c', a: '#7c321c', b: '#e8924c', g: '#6a2a18' });
 for (const [k, rows] of Object.entries(MON_ART)) {
   SPR[k] = shadeSprite(rows, RAMP[k]);
   SPR[k + 'Flash'] = shadeSprite(rows, RAMP[k], '#f3ecdc');
