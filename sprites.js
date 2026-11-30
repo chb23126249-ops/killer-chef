@@ -178,6 +178,25 @@ const SPR = {
   chefB: makeSprite([...CHEF, ...CHEF_B, ...CHEF_LEGS]),
   chefHurt: makeSprite([...CHEF, ...CHEF_A, ...CHEF_LEGS], {}, '#f3ecdc'),
 };
+// 잡으면 나오는 뼈다귀 고기
+SPR.meat = makeSprite([
+  '....KKKKK.......',
+  '..KKbbbAAKK.....',
+  '.KbbWbAAAAAK....',
+  '.KbWbAAAAAAAK...',
+  'KbbbAAAAAAAAK...',
+  'KbAAAAAAAAAaK...',
+  'KAAAAAAAAAaaK...',
+  '.KAAAAAAAaaaK...',
+  '.KaAAAAaaaaKK...',
+  '..KKaaaaaKKWK...',
+  '....KKKKK.KWWK..',
+  '...........KWWKK',
+  '............KWWK',
+  '...........KWWwK',
+  '...........KwKK.',
+  '............K...',
+], { A: '#b0603a', a: '#7e3e28', b: '#d8905c' });
 for (const [k, rows] of Object.entries(MON_ART)) {
   SPR[k] = shadeSprite(rows, RAMP[k]);
   SPR[k + 'Flash'] = shadeSprite(rows, RAMP[k], '#f3ecdc');

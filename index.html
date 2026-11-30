@@ -141,6 +141,7 @@ function spawn(now) {
   const key = AREA[S.idx].kind, k = KINDS[key], angry = S.idx >= 5 && S.idx <= 8;
   const mult = Math.pow(1.8, S.area - 1) * (angry ? 1.5 : 1);
   const hp = Math.round(k.hp * mult);
+  if (S.rageUntil) { S.rageUntil = 0; S.gauge = 0; } // 광폭은 다음 스테이지로 못 넘김. 스택부터 다시
   S.en = { key, k, angry, hp, maxHp: hp, lv: (S.area - 1) * 10 + S.idx + 1, born: now,
            state: 'idle', t: now + 1000, queue: [], shots: [], dmg: k.boss ? 2 : 1,
            first: S.area === 1 ? AREA[S.idx].first : null };
@@ -392,7 +393,7 @@ function draw(now) {
     }
     if (e.state === 'dead') {
       const rise = Math.min(1, (1300 - (e.t - now)) / 300);
-      g.font = '40px sans-serif'; g.textAlign = 'center'; g.fillText('🍖', MON.x, MON.y - 40 - rise * 50);
+      spr(SPR.meat, MON.x, Math.round((MON.y - 30 - rise * 50) / 4) * 4);
     }
   }
 
