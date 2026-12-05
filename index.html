@@ -311,8 +311,7 @@ function drawTitle(now) {
   g.fillStyle = 'rgba(239,230,210,.5)'; g.fillRect(0, 0, W, H);
   text('죽여주는 요리사', W / 2, 190, 88, C.ink, 'center', C.cream);
   text('잡고, 손질하고, 요리하라', W / 2, 250, 33, C.dark);
-  spr(Math.floor(now / 160) % 2 ? SPR.chefB : SPR.chefA, 360, 360, 1.4);
-  spr(SPR.bear, 600, 360);
+  spr(Math.floor(now / 160) % 2 ? SPR.chefB : SPR.chefA, W / 2, 360, 1.4);
 }
 
 function draw(now) {
