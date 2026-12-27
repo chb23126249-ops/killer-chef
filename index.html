@@ -268,9 +268,11 @@ function msg(text, color) { S.msgs.push({ text, color, t: clock() }); }
 const raging = now => now < S.rageUntil;
 const zoneOf = now => now - S.dodgeAt < DODGE_MS ? DIR_ZONE[S.dodgeDir] : 'stand';
 
+function retry(now) { if (now - S.overAt > 800) reset(); } // 연타하다 바로 넘어가지 않게 0.8초 뒤부터
+addEventListener('click', () => { if (S && S.over && pausedAt === null) retry(clock()); }); // 화면 어디든
 function press(k, now) {
   if (!S || pausedAt !== null) return;
-  if (S.over) { if (now - S.overAt > 800) reset(); return; }
+  if (S.over) { retry(now); return; }
   if (k === 'right') {
     if (now - S.atkAt < ATTACK_CD || S.en.state === 'dead' || S.banner) return;
     S.atkAt = now; hit(now); return;
@@ -329,7 +331,10 @@ function preview(now) {
 }
 
 function update(now) {
-  if (!S || S.over) return;
+  if (!S) return;
+  S.shake *= 0.85; // 죽은 뒤에도 흔들림과 글자는 사라지게
+  S.msgs = S.msgs.filter(m => now - m.t < 900);
+  if (S.over) return;
   const e = S.en;
   if (S.rageUntil && !raging(now)) { S.rageUntil = 0; S.gauge = 0; }
   if (S.banner && now > S.banner.until) { S.banner = null; spawn(now); return; }
@@ -360,8 +365,6 @@ function update(now) {
       S.idx = 0; S.area++; S.hp = S.maxHp; S.en.state = 'gone';
     } else spawn(now);
   }
-  S.msgs = S.msgs.filter(m => now - m.t < 900);
-  S.shake *= 0.85;
 }
 
 // ---- 그리기 ----
@@ -527,7 +530,7 @@ function draw(now) {
     g.fillStyle = 'rgba(43,38,33,.7)'; g.fillRect(-20, -20, W + 40, H + 40);
     text('요리 실패...', W / 2, 200, 66, C.cream, 'center', null);
     text(`구역 ${S.area}-${S.idx + 1} · 손질한 재료 ${S.bag.length}개 · 금화 ${S.gold}`, W / 2, 256, 22, C.cream, 'center', null);
-    text('아무 버튼이나 눌러 다시', W / 2, 296, 22, C.mist, 'center', null);
+    text('화면을 누르면 다시 시작', W / 2, 296, 22, C.mist, 'center', null);
   }
   if (counting()) {
     g.fillStyle = 'rgba(43,38,33,.35)'; g.fillRect(-20, -20, W + 40, H + 40);
