@@ -330,8 +330,20 @@ function preview(now) {
   e.pat = e.seq[0]; e.state = 'windup'; e.start = end; e.t = times[0];
 }
 
+const TRAIL_WAIT = 250, TRAIL_EASE = 130; // 체력바 잔상: 맞고 잠깐 버틴 뒤 스르륵 줄어듦
+function trail(o, now) { // o.trail = 잔상이 가리키는 체력
+  const dt = now - (o.trailNow ?? now); o.trailNow = now;
+  if (o.hp < o.trailHp) o.trailAt = now;
+  o.trailHp = o.hp;
+  if (!(o.trail > o.hp)) o.trail = o.hp;
+  else if (now - o.trailAt > TRAIL_WAIT) {
+    o.trail = o.hp + (o.trail - o.hp) * Math.exp(-dt / TRAIL_EASE);
+    if (o.trail - o.hp < o.maxHp * 0.01) o.trail = o.hp;
+  }
+}
 function update(now) {
   if (!S) return;
+  trail(S, now); trail(S.en, now);
   S.shake *= 0.85; // 죽은 뒤에도 흔들림과 글자는 사라지게
   S.msgs = S.msgs.filter(m => now - m.t < 900);
   if (S.over) return;
@@ -351,7 +363,7 @@ function update(now) {
         if (S.gauge >= GAUGE_MAX) { S.rageUntil = now + RAGE_MS; play('gauge'); msg('광폭 모드!', '#a8483a'); }
       }
     } else {
-      S.hp -= e.dmg; S.shake = 10; S.hurtAt = now; play('hurt'); msg('아야!', '#a8483a');
+      S.hp = Math.max(0, S.hp - e.dmg); S.shake = 10; S.hurtAt = now; play('hurt'); msg('아야!', '#a8483a');
       if (S.hp <= 0) { S.over = true; S.overAt = now; play('gameover'); }
     }
     e.strikeAt = now; e.strikePat = e.pat;
@@ -374,10 +386,10 @@ function spr(img, x, y, scale = 1, sx = 1, sy = 1) { // x = 가운데, y = 발
   const w = img.width * P * scale * sx, h = img.height * P * scale * sy;
   g.drawImage(img, Math.round(x - w / 2), Math.round(y - h), Math.round(w), Math.round(h));
 }
-function bar(x, y, w, h, r, c) { // 도트 테두리 막대
+function bar(x, y, w, h, r, c, r2 = 0, c2) { // 도트 테두리 막대. r2, c2 = 뒤에 남는 잔상
   g.fillStyle = C.ink; g.fillRect(x - 4, y, w + 8, h); g.fillRect(x, y - 4, w, h + 8);
   g.fillStyle = C.mist; g.fillRect(x, y, w, h);
-  g.fillStyle = c; g.fillRect(x, y, Math.round(w * Math.max(0, r) / 4) * 4, h);
+  for (const [ratio, color] of [[r2, c2], [r, c]]) if (ratio > 0) { g.fillStyle = color; g.fillRect(x, y, Math.round(w * ratio / 4) * 4, h); }
 }
 function text(t, x, y, size, color = C.ink, align = 'center', outline = C.cream) {
   g.font = `${size}px ${FONT}`; g.textAlign = align;
@@ -447,14 +459,14 @@ function draw(now) {
   g.fillStyle = C.cream; g.fillRect(24, 76, 56, 56);
   g.drawImage(SPR.chefA, 0, 0, 13, 10, 26, 82, 13 * 4, 10 * 4);
   text(`${S.hp} / ${S.maxHp}`, 96, 98, 22, C.cream, 'left', null);
-  bar(100, 112, 216, 12, S.hp / S.maxHp, C.hp);
+  bar(100, 112, 216, 12, S.hp / S.maxHp, C.hp, S.trail / S.maxHp, C.gold);
   // 오른쪽 위: 금화, 구역
   text(`금화 ${S.gold}`, W - 28, 96, 22, C.ink, 'right');
   text(`구역 ${S.area}-${S.idx + 1}`, W - 28, 126, 22, C.dark, 'right');
   // 가운데 위: 몬스터 이름 + 체력
   if (e.state !== 'gone') {
     text(`Lv.${e.lv} ${e.angry ? '성난 ' : ''}${e.k.name}`, W / 2, 96, 22, e.k.boss ? C.red : C.ink);
-    bar(W / 2 - 140, 110, 280, 12, e.hp / e.maxHp, C.dark);
+    bar(W / 2 - 140, 110, 280, 12, e.hp / e.maxHp, C.dark, e.trail / e.maxHp, C.hp);
   }
 
   // 그림자
