@@ -107,8 +107,8 @@ const BTN = { // 원작처럼: 왼쪽 아래 ← 를 중심으로 ↑ ↓ 가 �
 const DIR_ZONE = { left: 'back', up: 'up', down: 'down' };
 
 // ---- 공격 패턴 (번호는 기획메모 표). hits = 맞는 위치 (예고 때 그 자리에 느낌표). zones = 착지 때 충격 표시 ----
-const WIND = 700, WIND_BOSS = 600, FLIGHT = 500; // 예고 / 보스 예고 / 투사체 비행
-const BEAT = 600; // 연속 공격 박자. 회피 간격(DODGE_MS + DODGE_CD = 550)보다 짧으면 피할 수 없음
+const WIND = 600, THROW_WIND = 700, FLIGHT = 500; // 예고(보스도 같음) / 투척 예고 / 투사체 비행
+const BEAT = 700; // 연속 공격 박자. 회피 간격(DODGE_MS + DODGE_CD = 550)보다 짧으면 피할 수 없음
 const PATTERNS = {
   C:  { name: '정면 돌진',       hits: ['stand', 'back'],         wind: [40, 0],  to: [-140, 0] },
   UC: { name: '위에서 돌진',     hits: ['stand', 'up', 'back'],   wind: [0, -90], to: [-160, -40] },
@@ -137,7 +137,7 @@ const KINDS = {
   truffle: { name: '송로두더지', drop: '황금 송로버섯',  hp: 45, shot: '#4e3a30', boss: true },
   bull:    { name: '도끼뿔소',   drop: '용암 꽃등심',    hp: 80, shot: '#e07040', boss: true },
 };
-// 스테이지별 패턴. first = 처음에 반드시 한 번 나오는 새 패턴. COMBO = 7번, T3 = 8-3
+// 스테이지별 패턴. first = 처음에 차례로 한 번씩 나오는 새 패턴. COMBO = 7번, COMBO2 = 7번 2연속, T3 = 8-3
 const AREA = [
   { kind: 'bear',    pats: ['C'] },
   { kind: 'boar',    pats: ['UC', 'DC'] },
@@ -147,12 +147,12 @@ const AREA = [
   { kind: 'bear',    pats: ['C', 'UX', 'JUMP'], first: 'JUMP' },
   { kind: 'boar',    pats: ['UC', 'DC', 'SW', 'JUMP'] },
   { kind: 'chicken', pats: ['UX', 'DX', 'T1'], first: 'T1' },
-  { kind: 'crab',    pats: ['SW', 'JUMP', 'T2'], first: 'T2' },
+  { kind: 'crab',    pats: ['SW', 'JUMP', 'T2', 'COMBO2'], first: ['COMBO2', 'T2'] }, // 보스 전 연습: 2연속
   { kind: 'bull',    pats: [...COMBO_FROM, 'JUMP', 'COMBO'], first: 'COMBO' },
 ];
 function stagePats() { // 2구역부터: 전부 + 연속 투척(8-3). 7번은 보스만
   if (S.area === 1) return AREA[S.idx].pats;
-  return [...COMBO_FROM, 'JUMP', 'T1', 'T2', 'T3', ...(S.idx === 9 ? ['COMBO'] : [])];
+  return [...COMBO_FROM, 'JUMP', 'T1', 'T2', 'T3', ...(S.idx === 9 ? ['COMBO'] : S.idx === 8 ? ['COMBO2'] : [])];
 }
 const AREA_DISH = '숲속 사냥꾼 정식';
 
@@ -262,7 +262,7 @@ function spawn(now) {
   S.rageUntil = 0; S.gauge = 0; // 광폭·게이지는 다음 스테이지로 못 넘김
   S.en = { key, k, angry, hp, maxHp: hp, lv: (S.area - 1) * 10 + S.idx + 1,
            state: 'idle', t: now + 1000, queue: [], shots: [], dmg: k.boss ? 2 : 1,
-           first: S.area === 1 ? AREA[S.idx].first : null };
+           first: S.area === 1 ? [].concat(AREA[S.idx].first ?? []) : [] };
 }
 function msg(text, color) { S.msgs.push({ text, color, t: clock() }); }
 const raging = now => now < S.rageUntil;
@@ -298,17 +298,16 @@ function kill(now) {
 }
 const pickOne = a => a[Math.floor(Math.random() * a.length)];
 function startAttack(now) {
-  const e = S.en, key = e.first || pickOne(stagePats());
-  e.first = null;
-  if (key === 'COMBO' || key === 'T3') { // 먼저 차례로 보여주고, 같은 박자로 공격
-    const n = 2 + Math.floor(Math.random() * 2);
+  const e = S.en, key = e.first.shift() || pickOne(stagePats());
+  if (key === 'COMBO' || key === 'COMBO2' || key === 'T3') { // 먼저 차례로 보여주고, 같은 박자로 공격
+    const n = key === 'COMBO2' ? 2 : 2 + Math.floor(Math.random() * 2);
     e.seq = Array.from({ length: n }, () => makePattern(key === 'T3' ? 'T1' : pickOne(COMBO_FROM)));
     e.state = 'preview'; e.start = now; e.shown = -1;
     return;
   }
   e.seq = null;
   const pat = makePattern(key);
-  strikeAt(pat, now, now + (pat.thrown ? WIND + FLIGHT : e.k.boss ? WIND_BOSS : WIND));
+  strikeAt(pat, now, now + (pat.thrown ? THROW_WIND + FLIGHT : WIND));
   play('telegraph');
 }
 function strikeAt(pat, start, t) { // t = 맞는 순간
@@ -323,7 +322,7 @@ function preview(now) {
     return;
   }
   // 예고 끝 → 박자에 맞춰 공격 시각을 한 번에 정함 (프레임이 밀려도 박자가 안 흐트러짐)
-  const end = e.start + e.seq.length * BEAT, lead = e.seq[0].thrown ? 700 : BEAT;
+  const end = e.start + e.seq.length * BEAT, lead = BEAT;
   const times = e.seq.map((_, j) => end + lead + j * BEAT);
   e.shots = e.seq.flatMap((pat, j) => pat.thrown ? [{ pat, at: times[j] }] : []);
   e.queue = e.seq.slice(1).map((pat, j) => ({ pat, at: times[j + 1] }));
