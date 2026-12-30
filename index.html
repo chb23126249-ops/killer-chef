@@ -45,12 +45,21 @@
   #vol{display:flex;gap:calc(4*var(--u))}
   #vol i{box-sizing:border-box;width:calc(17*var(--u));height:calc(32*var(--u));border:calc(4*var(--u)) solid #2b2621;background:#e4dac4}
   #vol i.on{background:#c9a44a}
+  #mapView{position:absolute;inset:calc(84*var(--u)) calc(16*var(--u)) calc(16*var(--u));overflow:auto hidden;touch-action:pan-x;overscroll-behavior:contain;scrollbar-width:none}
+  #mapIn{position:relative;height:100%}
+  .node{position:absolute;transform:translate(-50%,-50%);border:0;padding:0;background:none;width:calc(124*var(--u));height:calc(126*var(--u))}
+  .node:focus-visible{outline:calc(4*var(--u)) solid #a8483a}
+  #noteDlg{width:calc(460*var(--u));height:fit-content}
+  #noteDlg img{display:block;height:calc(64*var(--u));margin:0 auto calc(16*var(--u));image-rendering:pixelated}
+  #noteDlg h1{margin-bottom:calc(14*var(--u))}
+  #noteDlg form{width:calc(200*var(--u));margin:auto;padding-bottom:calc(8*var(--u))}
   @media (orientation:portrait){#rotate{display:flex} dialog[open]{display:none}}
 </style>
 </head>
 <body>
 <div id="game">
   <canvas id="c" width="960" height="540"></canvas>
+  <div id="mapView" class="hidden"><div id="mapIn"></div></div>
   <button id="start">시작</button>
   <button id="openSet" class="mbtn">설정</button>
   <dialog id="pauseDlg" aria-labelledby="pauseT">
@@ -79,12 +88,17 @@
     <div class="row" id="fullRow"><span>전체 화면</span><button class="mbtn wide" id="full"></button></div>
     <form method="dialog"><button class="mbtn" autofocus>뒤로</button></form>
   </dialog>
+  <dialog id="noteDlg" aria-labelledby="noteT">
+    <img id="noteImg" alt=""><h1 id="noteT"></h1><p id="noteP"></p>
+    <form method="dialog"><button class="mbtn main" autofocus>계속 가기</button></form>
+  </dialog>
 </div>
 <div id="rotate"><canvas width="360" height="290"></canvas>폰을 가로로 돌려주세요<p id="rotateSub" class="hidden">게임은 멈춰 있어요</p></div>
 <script src="prd.js"></script>
 <script src="sprites.js"></script>
 <script src="monsters.js"></script>
 <script src="bg.js"></script>
+<script src="map.js"></script>
 <script>
 // ---- 튜닝 값 ----
 const DODGE_MS = 370, DODGE_CD = 180, JUST_MS = 100;
@@ -128,7 +142,7 @@ function makePattern(key) { // 매번 새 객체 (투척은 노리는 자리가 
   return { name: '투척', hits, wind: [24, -16], to: [0, 0], zones: true, thrown: true };
 }
 
-// ---- 몬스터: 잡으면 식재료가 나옴. 한 구역 10마리 (1~4 일반, 5 중간보스, 6~9 성난 일반, 10 보스) ----
+// ---- 몬스터: 잡으면 식재료가 나옴. 한 구역 10칸 (6~9번째 칸의 일반 몬스터는 성난 상태, 10번째 보스) ----
 const KINDS = {
   bear:    { name: '외뿔곰',     drop: '야생 꿀단지',     hp: 14, shot: '#7a5238' },
   boar:    { name: '쌍뿔멧돼지', drop: '훈제 햄',         hp: 16, shot: '#635c62' },
@@ -137,18 +151,18 @@ const KINDS = {
   truffle: { name: '송로두더지', drop: '황금 송로버섯',  hp: 45, shot: '#4e3a30', boss: true },
   bull:    { name: '도끼뿔소',   drop: '용암 꽃등심',    hp: 80, shot: '#e07040', boss: true },
 };
-// 스테이지별 패턴. first = 처음에 차례로 한 번씩 나오는 새 패턴. COMBO = 7번, COMBO2 = 7번 2연속, T3 = 8-3
+// 지도 칸(1~10번째)별 패턴. 몬스터 종류는 지도(map.js)가 정함. first = 처음에 차례로 한 번씩 나오는 새 패턴. COMBO = 7번, COMBO2 = 7번 2연속, T3 = 8-3
 const AREA = [
-  { kind: 'bear',    pats: ['C'] },
-  { kind: 'boar',    pats: ['UC', 'DC'] },
-  { kind: 'chicken', pats: ['C', 'UC', 'UX'], first: 'UX' },
-  { kind: 'crab',    pats: ['C', 'DC', 'DX'], first: 'DX' },
-  { kind: 'truffle', pats: ['C', 'UC', 'DC', 'SW'], first: 'SW' },
-  { kind: 'bear',    pats: ['C', 'UX', 'JUMP'], first: 'JUMP' },
-  { kind: 'boar',    pats: ['UC', 'DC', 'SW', 'JUMP'] },
-  { kind: 'chicken', pats: ['UX', 'DX', 'T1'], first: 'T1' },
-  { kind: 'crab',    pats: ['SW', 'JUMP', 'T2', 'COMBO2'], first: ['COMBO2', 'T2'] }, // 보스 전 연습: 2연속
-  { kind: 'bull',    pats: [...COMBO_FROM, 'JUMP', 'COMBO'], first: 'COMBO' },
+  { pats: ['C'] },
+  { pats: ['UC', 'DC'] },
+  { pats: ['C', 'UC', 'UX'], first: 'UX' },
+  { pats: ['C', 'DC', 'DX'], first: 'DX' },
+  { pats: ['C', 'UC', 'DC', 'SW'], first: 'SW' },
+  { pats: ['C', 'UX', 'JUMP'], first: 'JUMP' },
+  { pats: ['UC', 'DC', 'SW', 'JUMP'] },
+  { pats: ['UX', 'DX', 'T1'], first: 'T1' },
+  { pats: ['SW', 'JUMP', 'T2', 'COMBO2'], first: ['COMBO2', 'T2'] }, // 보스 전 연습: 2연속
+  { pats: [...COMBO_FROM, 'JUMP', 'COMBO'], first: 'COMBO' },
 ];
 function stagePats() { // 2구역부터: 전부 + 연속 투척(8-3). 7번은 보스만
   if (S.area === 1) return AREA[S.idx].pats;
@@ -188,7 +202,7 @@ game.appendChild(pauseBtn);
 const startBtn = document.getElementById('start');
 startBtn.addEventListener('click', () => {
   startBtn.classList.add('hidden'); openSet.classList.add('hidden');
-  for (const b of [pauseBtn, document.getElementById('rotateSub'), ...Object.values(btn)]) b.classList.remove('hidden');
+  for (const b of [pauseBtn, document.getElementById('rotateSub')]) b.classList.remove('hidden');
   reset();
 });
 function fit() { // 16:9 유지하며 화면에 맞춤
@@ -196,7 +210,7 @@ function fit() { // 16:9 유지하며 화면에 맞춤
   Object.assign(game.style, { width: W * s + 'px', height: H * s + 'px', fontSize: 22 * s + 'px' });
   game.style.setProperty('--u', s + 'px');
 }
-addEventListener('resize', fit); fit();
+addEventListener('resize', () => { fit(); if (S?.scene === 'map') centerMap(); }); fit();
 
 // ---- 게임 시계: 멈춘 이유(세로 화면, 메뉴, 카운트)가 하나라도 있으면 멈춤 ----
 const COUNT_MS = 700; // 이어 하기 전 3·2·1 한 칸
@@ -207,7 +221,7 @@ const clock = () => (pausedAt ?? performance.now()) - pausedMs;
 function hold(why) { holds.add(why); pausedAt ??= performance.now(); }
 function release(why) {
   holds.delete(why);
-  if (why !== 'count' && S && !S.over) { holds.add('count'); countAt = performance.now(); } // 싸우던 중이면 3·2·1 뒤에
+  if (why !== 'count' && S && S.scene === 'fight' && !S.over) { holds.add('count'); countAt = performance.now(); } // 싸우던 중이면 3·2·1 뒤에
   if (holds.size) return;
   pausedMs += performance.now() - pausedAt; pausedAt = null;
 }
@@ -221,7 +235,7 @@ const [pauseDlg, askDlg, setDlg, openSet, volBar, fullBtn] =
 function openPause() { if (S && !S.over && !pauseDlg.open) { hold('menu'); pauseDlg.showModal(); } }
 pauseBtn.addEventListener('click', openPause);
 pauseDlg.addEventListener('close', () => release('menu'));
-document.addEventListener('visibilitychange', () => { if (document.hidden) openPause(); }); // 전화가 오거나 다른 앱으로 가면
+document.addEventListener('visibilitychange', () => { if (document.hidden && S?.scene === 'fight') openPause(); }); // 전화가 오거나 다른 앱으로 가면
 document.getElementById('restart').addEventListener('click', () => askDlg.showModal());
 askDlg.addEventListener('close', () => {
   if (askDlg.returnValue === 'yes') { reset(); pauseDlg.close(); }
@@ -251,12 +265,86 @@ document.addEventListener('fullscreenchange', showFull); showFull();
 // ---- 게임 상태 ----
 let S = null; // null = 시작 화면
 function reset() {
-  S = { hp: 10, maxHp: 10, atk: 1, gold: 0, gauge: 0, area: 1, idx: 0, bag: [], rageUntil: 0,
+  S = { hp: 10, maxHp: 10, atk: 1, gold: 0, gauge: 0, area: 1, idx: -1, bag: [], rageUntil: 0, map: makeMap(), path: [], en: null,
         dodgeAt: -1e9, dodgeDir: null, atkAt: -1e9, justUntil: 0, hurtAt: -1e9, msgs: [], over: false, shake: 0, banner: null };
-  spawn(clock());
+  openMap();
 }
+
+// ---- 지도: 칸 고르기 → 걸어가기 → 전투나 사건 → 지도로 돌아오기 ----
+const MAP_GUARD = 500, WALK_MS = 550; // 공격을 연타하다 칸이 눌리지 않게 잠깐 막음 / 다음 칸까지 걷는 시간
+const MAP_W = 1980, VIEW = { x: 16, y: 84, w: 928, h: 440 }; // 지도 전체 너비 / 지도가 보이는 창 (#mapView와 같은 자리)
+const nodeXY = n => n ? [290 + n.col * 170 + (n.type === 'boss' ? 30 : 0), 204 + (n.row - (S.map[n.col].length - 1) / 2) * 130] : [110, 204]; // 지도 안에서의 자리
+const here = () => S.path[S.path.length - 1];
+const reachable = () => S.path.length ? here().next.map(r => S.map[here().col + 1][r]) : S.map[0];
+const NODE_NAME = { // 화면에는 안 쓰고 화면 읽어주기용
+  start: '시작', fight: '몬스터', elite: '강한 몬스터', event: '?', fire: '모닥불', rest: '휴식', shop: '상점', boss: '보스' };
+const mapView = document.getElementById('mapView'), mapIn = document.getElementById('mapIn');
+let nodeBtns = [];
+function setScene(scene) {
+  S.scene = scene;
+  for (const b of Object.values(btn)) b.classList.toggle('hidden', scene !== 'fight');
+  mapView.classList.toggle('hidden', scene !== 'map');
+  nodeBtns.forEach(b => b.remove()); nodeBtns = [];
+}
+const unit = () => game.clientWidth / W;
+function centerMap() { mapView.scrollLeft = (nodeXY(here())[0] - VIEW.w * 0.3) * unit(); } // 요리사는 왼쪽, 갈 길은 오른쪽에
+function openMap() {
+  setScene('map');
+  S.en = null; S.walk = null; S.msgs = []; S.shake = 0; S.dodgeAt = S.atkAt = -1e9; S.rageUntil = 0; S.gauge = 0; S.mapAt = clock();
+  mapIn.style.width = `calc(${MAP_W}*var(--u))`;
+  nodeBtns = reachable().map(n => {
+    const b = document.createElement('button'), [x, y] = nodeXY(n);
+    b.className = 'node'; b.setAttribute('aria-label', n.type === 'event' ? '물음표 칸' : NODE_NAME[n.type]);
+    Object.assign(b.style, { left: `calc(${x}*var(--u))`, top: `calc(${y}*var(--u))` });
+    b.addEventListener('click', () => goNode(n));
+    mapIn.appendChild(b); return b;
+  });
+  centerMap();
+}
+// 폰은 브라우저가 알아서 밀어 줌. PC는 마우스로 끌기·휠
+let dragged = 0;
+mapView.addEventListener('pointerdown', () => { dragged = 0; });
+addEventListener('pointermove', ev => {
+  if (ev.pointerType !== 'mouse' || !(ev.buttons & 1) || S?.scene !== 'map' || document.querySelector('dialog[open]')) return;
+  dragged += Math.abs(ev.movementX); mapView.scrollLeft -= ev.movementX;
+});
+mapView.addEventListener('click', ev => { if (dragged > 8) ev.stopPropagation(); }, true); // 끌고 놓은 자리의 칸은 안 눌림
+mapView.addEventListener('wheel', ev => { mapView.scrollLeft += ev.deltaY; }, { passive: true });
+function goNode(n) {
+  const now = clock();
+  if (pausedAt !== null || S.walk || now - S.mapAt < MAP_GUARD) return;
+  S.walk = { from: here(), to: n, at: now }; play('dodge');
+  setScene('map'); // 고른 뒤에는 칸 버튼을 바로 치움
+}
+function arrive(n, now) {
+  S.path.push(n); S.idx = n.col; S.walk = null;
+  if (n.type === 'rest') { const got = heal(5); note(n, '휴식', got ? `푹 쉬었어요<br>체력 +${got}` : '푹 쉬었어요<br>체력은 이미 가득해요', 'gauge'); }
+  else if (n.type === 'fire') note(n, '모닥불', '솥과 모루는<br>아직 준비 중이에요', 'chop'); // 카드 만들기 단계에서 채움
+  else if (n.type === 'shop') note(n, '상점', '아직 준비 중이에요', 'chop');
+  else if (n.type === 'event') event(n, now);
+  else spawn(now);
+}
+function event(n, now) { // ? 칸: 다섯 중 하나. 저주·카드 업그레이드는 카드가 생기면 추가
+  const r = Math.floor(Math.random() * 5);
+  if (r === 0) { spawn(now); msg('매복이다!', C.red); }
+  else if (r === 1) note(n, '떨어진 재료 자루', foundItem());
+  else if (r === 2) { const gold = 15 * S.area; S.gold += gold; note(n, '이끼 속 금화', `금화 +${gold}`); }
+  else if (r === 3) { const gold = 30 * S.area, item = foundItem(); S.gold += gold; note(n, '보물 상자', `금화 +${gold}<br>${item}`); }
+  else { const got = heal(3); note(n, '이슬 샘', got ? `맑은 이슬을 마셨어요<br>체력 +${got}` : '맑은 이슬을 마셨어요<br>체력은 이미 가득해요', 'gauge'); }
+}
+function heal(n) { const was = S.hp; S.hp = Math.min(S.maxHp, S.hp + n); return S.hp - was; }
+function foundItem() { const d = KINDS[pickOne(MAP_KINDS)].drop; S.bag.push(d); return d; }
+const noteDlg = document.getElementById('noteDlg');
+function note(n, title, html, sound = 'coin') { // 효과는 이미 적용됨, 결과만 보여줌
+  document.getElementById('noteImg').src = MAP_ICON[n.type].toDataURL();
+  document.getElementById('noteT').textContent = title; document.getElementById('noteP').innerHTML = html;
+  play(sound); noteDlg.showModal();
+}
+noteDlg.addEventListener('close', openMap);
+
 function spawn(now) {
-  const key = AREA[S.idx].kind, k = KINDS[key], angry = S.idx >= 5 && S.idx <= 8;
+  setScene('fight');
+  const node = here(), key = node.kind, k = KINDS[key], angry = S.idx >= 5 && S.idx <= 8 && !k.boss;
   const mult = Math.pow(1.8, S.area - 1) * (angry ? 1.5 : 1);
   const hp = Math.round(k.hp * mult);
   S.rageUntil = 0; S.gauge = 0; // 광폭·게이지는 다음 스테이지로 못 넘김
@@ -271,7 +359,7 @@ const zoneOf = now => now - S.dodgeAt < DODGE_MS ? DIR_ZONE[S.dodgeDir] : 'stand
 function retry(now) { if (now - S.overAt > 800) reset(); } // 연타하다 바로 넘어가지 않게 0.8초 뒤부터
 addEventListener('click', () => { if (S && S.over && pausedAt === null) retry(clock()); }); // 화면 어디든
 function press(k, now) {
-  if (!S || pausedAt !== null) return;
+  if (!S || S.scene !== 'fight' || pausedAt !== null) return;
   if (S.over) { retry(now); return; }
   if (k === 'right') {
     if (now - S.atkAt < ATTACK_CD || S.en.state === 'dead' || S.banner) return;
@@ -291,10 +379,12 @@ function hit(now) {
 }
 function kill(now) {
   const e = S.en; e.hp = 0; e.state = 'dead'; e.t = now + 1300;
-  const gold = Math.round((e.k.boss ? 25 : 5) * e.lv / 2) + 5; S.gold += gold; S.bag.push(e.k.drop);
+  const gold = Math.round((e.k.boss ? 25 : 5) * e.lv / 2) + 5; S.gold += gold;
+  const n = here().type === 'elite' ? 2 : 1; // 강한 몬스터는 재료 2개
+  for (let i = 0; i < n; i++) S.bag.push(e.k.drop);
   S.hp = Math.min(S.maxHp, S.hp + 2); // 다음 스테이지로 넘어갈 때 2 회복
   play('kill'); setTimeout(() => play('coin'), 250);
-  msg(`+${gold}G · ${e.k.drop}`, '#5a7a3a');
+  msg(`+${gold}G · ${e.k.drop}${n > 1 ? ' ×' + n : ''}`, '#5a7a3a');
 }
 const pickOne = a => a[Math.floor(Math.random() * a.length)];
 function startAttack(now) {
@@ -342,13 +432,14 @@ function trail(o, now) { // o.trail = 잔상이 가리키는 체력
 }
 function update(now) {
   if (!S) return;
+  if (S.scene === 'map') { trail(S, now); if (S.walk && now - S.walk.at >= WALK_MS) arrive(S.walk.to, now); return; }
   trail(S, now); trail(S.en, now);
   S.shake *= 0.85; // 죽은 뒤에도 흔들림과 글자는 사라지게
   S.msgs = S.msgs.filter(m => now - m.t < 900);
   if (S.over) return;
   const e = S.en;
   if (S.rageUntil && !raging(now)) { S.rageUntil = 0; S.gauge = 0; }
-  if (S.banner && now > S.banner.until) { S.banner = null; spawn(now); return; }
+  if (S.banner && now > S.banner.until) { S.banner = null; S.area++; S.map = makeMap(); S.path = []; S.idx = -1; openMap(); return; }
   if (e.state === 'idle' && now >= e.t && !S.banner) startAttack(now);
   else if (e.state === 'preview') preview(now);
   else if (e.state === 'windup' && now >= e.t) {
@@ -370,11 +461,10 @@ function update(now) {
     if (next) { e.pat = next.pat; e.start = e.t; e.t = next.at; }
     else { e.state = 'idle'; e.t = now + 500 + Math.random() * 700; e.seq = null; }
   } else if (e.state === 'dead' && now >= e.t) {
-    S.idx++;
-    if (S.idx >= AREA.length) {
+    if (here().type === 'boss') {
       S.banner = { text: `요리 완성! ${AREA_DISH}`, sub: `손질한 재료 ${S.bag.length}개`, until: now + 2500 };
-      S.idx = 0; S.area++; S.hp = S.maxHp; S.en.state = 'gone';
-    } else spawn(now);
+      S.hp = S.maxHp; S.en.state = 'gone';
+    } else openMap();
   }
 }
 
@@ -437,6 +527,77 @@ function drawShots(e, now) { // 날아가는 투사체: 마지막 FLIGHT 동안 
   }
 }
 
+// ---- 지도 그리기 ----
+const MAP_ICON = Object.fromEntries(Object.entries({
+  fight: [ // 식칼과 국자
+    '..KKKK.....KK', '.KYYYYK..KKMK', 'KYllllYKKMMMK', 'KYlEEEYKMMMMK', 'KYlEEEYKMMMK.',
+    'KYYEEYYKMMmK.', '.KYYYYKMMmK..', '..KKKYKMmK...', '....KKYKK....', '...KLKYYK....',
+    '..KLlKKYYK...', '.KLlK..KYYK..', 'KLlK....KYYK.', 'KKK......KKK.',
+  ],
+  elite: ['R.......R', 'RR.KKK.RR', '.RKMMMKR.', '.KMMMMMK.', '.KRKMRKK.', '.KMMKMMK.', '..KMMMK..', '..KMKMK..', '...K.K...'],
+  event: ['..KKKK..', '.KK..KK.', '.KK..KK.', '....KKK.', '...KK...', '...KK...', '........', '...KK...', '...KK...'],
+  fire: ['....E....', '...EE....', '...EYE.E.', '.E.EYYEE.', '.EEYYYYE.', '.EYYWWYE.', '..EYWWE..', '.LLLlLLL.', 'lL.lLl.Ll'],
+  rest: ['.KKK.KKK.', 'KRRRKRRRK', 'KRWRRRRRK', 'KRRRRRRRK', '.KRRRRRK.', '..KRRRK..', '...KRK...', '....K....'],
+  shop: ['.KKKKKKK.', 'KRWRWRWRK', 'KRWRWRWRK', 'KKKKKKKKK', '.KLLLLLK.', '.KLYYLLK.', '.KLLLLLK.', '.KKKKKKK.'],
+  start: ['KRRRR..', 'KRRRRRR', 'KRRRR..', 'K......', 'K......', 'K......', 'K......'],
+  boss: ['Y...Y...Y', 'YY.YYY.YY', 'YYYYYYYYY', '.KKKKKKK.', 'KMMMMMMMK', 'KMRRMRRMK', 'KMRRMRRMK', 'KMMMKMMMK', '.KMMMMMK.', '..KMKMK..', '..KKKKK..'],
+}).map(([k, rows]) => {
+  const c = document.createElement('canvas'); c.width = rows[0].length; c.height = rows.length;
+  const q = c.getContext('2d'); rows.forEach((r, y) => [...r].forEach((ch, x) => { if (ch !== '.') { q.fillStyle = PAL[ch]; q.fillRect(x, y, 1, 1); } }));
+  return [k, c];
+}));
+function disc(x, y, r, c) { // 4픽셀 칸으로 그린 동그라미
+  g.fillStyle = c; x = Math.round(x / 4) * 4; y = Math.round(y / 4) * 4;
+  for (let dy = -r; dy < r; dy += 4) { const w = Math.round(Math.sqrt(r * r - (dy + 2) ** 2) / 4) * 4; g.fillRect(x - w, y + dy, w * 2, 4); }
+}
+function icon(img, x, y, k = P) { g.drawImage(img, Math.round((x - img.width * k / 2) / 2) * 2, Math.round((y - img.height * k / 2) / 2) * 2, img.width * k, img.height * k); }
+const nodeR = n => n?.type === 'boss' ? 56 : 44;
+function drawMap(now) {
+  const faint = '#b5a98f';
+  g.fillStyle = C.ink; g.fillRect(0, 0, W, H);
+  g.fillStyle = '#c9bea6'; g.fillRect(12, 8, W - 24, H - 16); g.fillRect(8, 12, W - 16, H - 24);
+  g.fillStyle = C.cream; g.fillRect(16, 12, W - 32, H - 28);
+
+  const cam = mapView.scrollLeft / unit(), at = here(), open = S.walk ? [S.walk.to] : reachable();
+  g.save(); g.beginPath(); g.rect(VIEW.x, VIEW.y, VIEW.w, VIEW.h); g.clip();
+  g.translate(VIEW.x - Math.round(cam), VIEW.y);
+  // 길: 지나온 길은 빨강, 지금 갈 수 있는 길은 진하게
+  const line = (a, b) => {
+    const walked = S.path.includes(b) && (!a || S.path.includes(a)), can = a === at && open.includes(b), s = walked || can ? 8 : 6;
+    const [x0, y0] = nodeXY(a), [x1, y1] = nodeXY(b), d = Math.hypot(x1 - x0, y1 - y0), ux = (x1 - x0) / d, uy = (y1 - y0) / d;
+    g.fillStyle = walked ? C.red : can ? C.ink : faint;
+    for (let t = nodeR(a) + 16; t < d - nodeR(b) - 12; t += 18) g.fillRect(Math.round((x0 + ux * t) / 2) * 2 - s / 2, Math.round((y0 + uy * t) / 2) * 2 - s / 2, s, s);
+  };
+  for (const n of S.map[0]) line(undefined, n);
+  for (const col of S.map) for (const n of col) for (const r of n.next) line(n, S.map[n.col + 1][r]);
+  for (const n of [undefined, ...S.map.flat()]) { // undefined = 시작 칸
+    const type = n?.type ?? 'start', [x, y0] = nodeXY(n), been = !n || S.path.includes(n), can = open.includes(n);
+    const r = nodeR(n), y = y0 - (can && !S.walk && Math.floor(now / 400) % 2 ? 4 : 0);
+    g.globalAlpha = !been && at && n.col <= at.col ? 0.25 : 1; // 안 고르고 지나친 칸
+    if (can) disc(x, y, r + 8, C.gold);
+    disc(x, y, r + 4, C.ink); disc(x, y, r, been && n ? '#c9bea6' : type === 'boss' ? C.red : can ? '#fffaf0' : C.mist);
+    if (been && n) g.globalAlpha = 0.35;
+    if (n !== at) icon(MAP_ICON[type], x, y, type === 'boss' ? 7 : type === 'fight' ? 4 : 5); // 요리사가 서 있는 칸은 그림을 뺌
+    g.globalAlpha = 1;
+  }
+  // 요리사
+  let [cx, cy] = nodeXY(at);
+  if (S.walk) { const p = Math.min(1, (now - S.walk.at) / WALK_MS), [tx, ty] = nodeXY(S.walk.to); cx += (tx - cx) * p; cy += (ty - cy) * p; }
+  spr(Math.floor(now / 160) % 2 ? SPR.chefB : SPR.chefA, Math.round(cx / 4) * 4, Math.round(cy / 4) * 4 + 26);
+  g.restore();
+  // 양옆에 더 있으면 화살표
+  g.fillStyle = C.dark;
+  for (const [more, x, d] of [[cam > 8, 26, 1], [cam < MAP_W - VIEW.w - 8, W - 30, -1]])
+    if (more) for (let i = -3; i <= 3; i++) g.fillRect(x + d * Math.abs(i) * 4 - 2, VIEW.y + 204 + i * 4, 8, 4);
+
+  // 위쪽: 체력, 구역, 금화·재료
+  g.drawImage(SPR.chefA, 0, 0, 13, 10, 32, 24, 52, 40);
+  text(`${S.hp} / ${S.maxHp}`, 100, 40, 22, C.ink, 'left', null);
+  bar(104, 50, 160, 12, S.hp / S.maxHp, C.hp);
+  text(`${S.area}구역`, W / 2, 52, 33, C.ink, 'center', null);
+  text(`금화 ${S.gold} · 재료 ${S.bag.length}`, 862, 46, 22, C.dark, 'right', null);
+}
+
 function drawTitle(now) {
   g.drawImage(BG, 0, 0);
   g.fillStyle = 'rgba(239,230,210,.5)'; g.fillRect(0, 0, W, H);
@@ -448,6 +609,7 @@ function drawTitle(now) {
 function draw(now) {
   g.imageSmoothingEnabled = false;
   if (!S) { g.setTransform(1, 0, 0, 1, 0, 0); drawTitle(now); return; }
+  if (S.scene === 'map') { g.setTransform(1, 0, 0, 1, 0, 0); drawMap(now); return; }
   const rage = raging(now), e = S.en;
   g.setTransform(1, 0, 0, 1, Math.round((Math.random() - .5) * S.shake), Math.round((Math.random() - .5) * S.shake));
   g.drawImage(BG, 0, 0);
@@ -555,6 +717,13 @@ addEventListener('keydown', ev => {
   if (document.querySelector('dialog[open]')) return;
   if (ev.code === 'Escape') { ev.preventDefault(); openPause(); return; }
   if (!S && !ev.target.closest('button') && (ev.code === 'Enter' || ev.code === 'Space')) { startBtn.click(); return; }
+  if (S?.scene === 'map' && KEYS[ev.code]) { // 위아래로 고르고 오른쪽(또는 Enter)으로 가기
+    ev.preventDefault();
+    const i = nodeBtns.indexOf(document.activeElement), n = nodeBtns.length;
+    if (KEYS[ev.code] === 'right') { if (!ev.repeat) nodeBtns[n === 1 ? 0 : i]?.click(); }
+    else if (KEYS[ev.code] !== 'left') nodeBtns[i < 0 ? 0 : (i + (KEYS[ev.code] === 'up' ? n - 1 : 1)) % n]?.focus();
+    return;
+  }
   if (KEYS[ev.code] && !ev.repeat) { ev.preventDefault(); press(KEYS[ev.code], clock()); }
 });
 
